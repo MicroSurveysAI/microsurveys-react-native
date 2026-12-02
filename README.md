@@ -69,7 +69,7 @@ registered, e.g. with `expo-font`; surveys use the system font otherwise).
 
 To preview a survey without a backend, render `<SurveyModal survey={…} theme={…} />` directly.
 
-Full guide: https://docs.microsurveys.ai/react-native-sdk
+Full guide: https://docs.microsurveys.ai/react-native-sdk/
 
 ## Example app
 
