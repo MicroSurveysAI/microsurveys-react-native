@@ -11,7 +11,7 @@
 // does); auto-triggered surveys are presented by <MicroSurveysProvider>.
 //
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import {
   Animated,
@@ -123,6 +123,25 @@ function Presentation({ card, survey, theme, onResult, onClose }: PresentationPr
   // made native-driven views (the dialog mid fade-in) snap back to opacity 0.
   const keyboardSpacer = useRef(new Animated.Value(0)).current;
   const keyboardDuration = useRef(250);
+  // Android reports the keyboard's final height (0) as soon as it starts to close,
+  // so KeyboardAvoidingView drops the survey at once and the thank-you sat behind
+  // the still-closing keyboard. When it closes, `release` takes over the height
+  // KeyboardAvoidingView gives back and holds it: after a submit, until the
+  // thank-you closes (the sheet then leaves from where it is); otherwise while
+  // the keyboard clears, then lets it go. JS can't see when the keyboard is
+  // gone, and how long it takes varies by device.
+  const android = Platform.OS === "android";
+  const release = useRef(new Animated.Value(0)).current;
+  const [releasing, setReleasing] = useState(false);
+  const avoidHeight = useRef({ current: 0, full: 0 });
+  const releaseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const completed = useRef(false);
+  // The sheet settles to the bottom inset its card takes back when the release ends.
+  const releaseRest = useRef(0);
+  releaseRest.current = isSheet ? insets.bottom : 0;
+  useLayoutEffect(() => {
+    if (!releasing) release.setValue(0);
+  }, [releasing, release]);
 
   // These run on the JS driver on purpose. A native-driven value never reaches
   // React, so when the keyboard re-lays out the modal, React re-commits the
@@ -145,12 +164,41 @@ function Presentation({ card, survey, theme, onResult, onClose }: PresentationPr
     const show = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow", (e) =>
       update(e.endCoordinates.height, e.duration),
     );
-    const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", (e) => update(0, e.duration));
+    const hide = Keyboard.addListener(Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide", (e) => {
+      if (android) holdRelease();
+      update(0, e.duration);
+    });
+    const showAgain = android ? Keyboard.addListener("keyboardDidShow", endRelease) : undefined;
     return () => {
       show.remove();
       hide.remove();
+      showAgain?.remove();
+      clearTimeout(releaseTimer.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  function holdRelease() {
+    const { current, full } = avoidHeight.current;
+    const lifted = full - current;
+    if (lifted <= 1) return;
+    clearTimeout(releaseTimer.current);
+    release.stopAnimation();
+    release.setValue(lifted);
+    setReleasing(true);
+    if (completed.current) return;
+    releaseTimer.current = setTimeout(() => {
+      Animated.timing(release, { toValue: releaseRest.current, duration: 250, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start(
+        ({ finished }) => finished && setReleasing(false),
+      );
+    }, ANDROID_KEYBOARD_CLOSE_MS);
+  }
+
+  function endRelease() {
+    clearTimeout(releaseTimer.current);
+    release.stopAnimation();
+    setReleasing(false);
+  }
 
   // The card keeps `pad` above the keyboard; the spacer covers the rest. The
   // floating sheet's bottom edge sits FLOATING_SHEET_INSET up and its content is scaled.
@@ -203,8 +251,11 @@ function Presentation({ card, survey, theme, onResult, onClose }: PresentationPr
       variant={isSheet ? "sheet" : "dialog"}
       // The sheet runs under the home indicator; keep the button above it
       // (unless the keyboard is up, which already lifts the sheet).
-      bottomInset={isSheet && !keyboardUp ? insets.bottom : 0}
-      onResult={(r) => onResult?.(r)}
+      bottomInset={isSheet && !keyboardUp && !releasing ? insets.bottom : 0}
+      onResult={(r) => {
+        completed.current = r.completed;
+        onResult?.(r);
+      }}
       onClose={animateOut}
     />
   );
@@ -222,11 +273,20 @@ function Presentation({ card, survey, theme, onResult, onClose }: PresentationPr
         />
       </Animated.View>
 
-      <KeyboardAvoidingView
+      <AnimatedKeyboardAvoidingView
         behavior={insetForKeyboard ? undefined : Platform.OS === "ios" ? "padding" : "height"}
+        onLayout={(e: LayoutChangeEvent) => {
+          const h = e.nativeEvent.layout.height;
+          avoidHeight.current.current = h;
+          if (!keyboardUp && !releasing) avoidHeight.current.full = h;
+        }}
         // The dialog centers in the safe area, like iOS. (Its bottom inset is a
         // margin on the dialog: this view's paddingBottom belongs to the keyboard.)
-        style={[styles.fill, isSheet ? styles.bottom : [styles.center, { paddingTop: insets.top }]]}
+        style={[
+          styles.fill,
+          isSheet ? styles.bottom : [styles.center, { paddingTop: insets.top }],
+          android && !isSheet && { paddingBottom: release },
+        ]}
         pointerEvents="box-none"
       >
         {isSheet ? (
@@ -270,6 +330,7 @@ function Presentation({ card, survey, theme, onResult, onClose }: PresentationPr
             <View style={[styles.grabber, { backgroundColor: theme.secondaryText }]} />
             {cardContent}
             {insetForKeyboard && <Animated.View style={{ height: keyboardSpacer }} />}
+            {android && <Animated.View style={{ height: release }} />}
           </Animated.View>
         ) : (
           <Animated.View
@@ -290,10 +351,15 @@ function Presentation({ card, survey, theme, onResult, onClose }: PresentationPr
             {cardContent}
           </Animated.View>
         )}
-      </KeyboardAvoidingView>
+      </AnimatedKeyboardAvoidingView>
     </View>
   );
 }
+
+const AnimatedKeyboardAvoidingView = Animated.createAnimatedComponent(KeyboardAvoidingView);
+
+/** How long the survey holds its place while Android's keyboard closes mid-survey (its own animation is 285 ms). */
+const ANDROID_KEYBOARD_CLOSE_MS = 400;
 
 /** Height of the sheet's top band that always drags the sheet. */
 const DRAG_HEADER_HEIGHT = 72;
