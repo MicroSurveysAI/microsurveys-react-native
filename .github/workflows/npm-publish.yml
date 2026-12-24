@@ -1,0 +1,88 @@
+name: Publish to npm
+
+# Publishes the package to npm when a version tag (v1.2.3) is pushed. npm trusts this repository and
+# this file's name through GitHub's OIDC token (https://docs.npmjs.com/trusted-publishers), so no npm
+# token is stored here and every version carries a provenance statement. Renaming this file breaks
+# publishing until the package's trusted publisher on npmjs.com is recreated.
+#
+# If a run fails, re-run it on the same tag: a version already on npm is skipped.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  # Dependencies run their code only in this job, which can't get an npm credential.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false # never build a release from a cache
+
+      - name: Check that the tag matches the source
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          PACKAGE=$(jq -r .version package.json)
+          if [ "$PACKAGE" != "$VERSION" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} doesn't match package.json version ${PACKAGE}."
+            exit 1
+          fi
+          if ! grep -qF "SDK_VERSION = \"${VERSION}\"" src/core/version.ts; then
+            echo "::error::src/core/version.ts doesn't report ${VERSION}."
+            exit 1
+          fi
+
+      - name: Install, typecheck, test, build
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Pack
+        run: |
+          mkdir out
+          npm pack --pack-destination out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: out/*.tgz
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest # trusted publishing needs a GitHub-hosted runner
+    permissions:
+      id-token: write # for the npm OIDC token
+    steps:
+      # Trusted publishing needs Node 22.14+ and npm 11.5.1+; Node 24 comes with both.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: out
+
+      - name: Publish
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -n "$(npm view "@microsurveysai/react-native@${VERSION}" version 2>/dev/null || true)" ]; then
+            echo "::notice::@microsurveysai/react-native ${VERSION} is already on npm."
+          else
+            npm publish "./out/microsurveysai-react-native-${VERSION}.tgz" --access public
+          fi
