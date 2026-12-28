@@ -53,6 +53,27 @@ import { MicroSurvey } from "@microsurveysai/react-native";
 <MicroSurvey surveyId="svy_abc" onComplete={(result) => console.log(result)} />;
 ```
 
+## Languages
+
+A survey shows in the user's language when you've added that language to it in the dashboard;
+otherwise it shows as written. The SDK picks the language from the device's languages, in the
+user's order of preference (on Android, the device's language), and matches the closest one:
+`pt-PT` gets a `pt-BR` translation when there's no `pt-PT`. Only the text changes: answers carry
+the same values in every language. The buttons and screen-reader labels follow the language
+the survey is shown in (21 languages, English otherwise), and Arabic and Hebrew lay out right to
+left. A survey you haven't added languages to keeps following your app's layout
+direction, as before.
+
+If your app has its own in-app language setting, tell the SDK:
+
+```ts
+ms.setLocale("pt-BR"); // null goes back to the device's languages
+```
+
+Impressions and responses report the language the survey was shown in, and your app's language
+when you've called `setLocale`. To preview a translated survey, pass `preferredLanguages={["ar"]}`
+to `<SurveyModal>`.
+
 ## Options
 
 | `new MicroSurveys({...})` | Default | |
@@ -73,7 +94,8 @@ Full guide: https://docs.microsurveys.ai/react-native-sdk/
 
 ## Example app
 
-[`example/`](./example) is an Expo app that presents every question type without a backend:
+[`example/`](./example) is an Expo app that presents every question type without a backend, plus a
+"Languages" survey in English, Brazilian Portuguese and Arabic:
 
 ```bash
 cd example && npm install && npx expo start --ios

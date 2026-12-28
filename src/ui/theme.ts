@@ -7,7 +7,7 @@
 // tested without a device.
 //
 
-import type { ProjectTheme } from "../core";
+import type { ProjectTheme, SurveyLabels } from "../core";
 
 export type ColorScheme = "light" | "dark";
 export type FontWeight = "400" | "500" | "600" | "700";
@@ -50,6 +50,9 @@ export interface SurveyTheme {
   align: "left" | "center";
   /** A host-registered font family, or undefined for the system font. */
   fontFamily?: string;
+  /** The card's own words and direction, in the language the survey is shown
+   *  in. Set per presentation by the survey card; English when absent. */
+  labels?: SurveyLabels;
 }
 
 const PALETTES: Record<ColorScheme, Pick<SurveyTheme, "surface" | "text" | "secondaryText" | "accent" | "accentText" | "border" | "track"> & { background: string }> = {

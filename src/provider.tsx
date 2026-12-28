@@ -101,6 +101,8 @@ function OverlayHost({ instance, fontFamily }: { instance: MicroSurveys; fontFam
       // A fresh modal per presentation, even when the same survey shows twice.
       key={current?.id ?? "none"}
       survey={current?.active.survey ?? null}
+      // The languages read when this survey was handed over, so the language shown is the one reported.
+      preferredLanguages={current?.active.preferredLanguages}
       theme={instance.getTheme()}
       fontFamily={fontFamily}
       onResult={(result) => current?.active.close(result)}

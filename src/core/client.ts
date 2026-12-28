@@ -21,6 +21,8 @@ import { EventCounter, MAX_NAMES } from "./eventCounter";
 import { debugKey, debugProperties } from "./debug";
 import type { Decision } from "./triggerEngine";
 import { SDK_VERSION } from "./version";
+import { deviceLanguages, localizeSurvey } from "./localize";
+import { normalizeLanguage } from "./locale";
 import { endUserIdOf } from "./types";
 import type { DeviceContext, Identity, ProjectTheme, Survey, SurveyResult, Trigger } from "./types";
 
@@ -65,15 +67,24 @@ export interface CreateClientOptions {
    *  to upload event counts before the app may be suspended, and to stop the
    *  server events mailbox timers. */
   subscribeBackground?: (onBackground: () => void) => () => void;
+  /** The device's languages, most preferred first. Defaults to the one `Intl`
+   *  resolves to. */
+  deviceLanguages?: () => string[];
 }
 
 /** A survey the host should present. Call `shown` once it is on screen (this
  *  sends the impression), then `close` once when the UI goes away (completed,
  *  partial, or dismissed). Both are safe to call more than once. */
 export interface ActiveSurvey {
+  /** The survey as configured (source text). Show it localized for
+   *  `preferredLanguages` (`SurveyModal` and `<MicroSurvey>` do). */
   survey: Survey;
   /** The trigger that fired; null for an inline survey. */
   trigger: Trigger | null;
+  /** The user's languages for this showing, most preferred first: the
+   *  `setLocale` value, else the device's. Read once, so what's shown and what's
+   *  reported (`surveyLanguage`) agree. */
+  preferredLanguages: readonly string[];
   /** The survey is on screen: queues its impression (`dismissed: false`). */
   shown(): void;
   /** The survey went away. A dismissal re-sends the impression with
@@ -90,6 +101,10 @@ interface Presentation {
   survey: Survey;
   trigger: Trigger | null;
   identity: Identity;
+  /** The user's languages, read when the survey was handed to the host. */
+  preferred: readonly string[];
+  /** The language the survey is shown in (API-CONTRACT §Languages). */
+  language: string | null;
   /** The impression's clientId, made when the survey is handed to the host. */
   impressionId: string;
   /** When the survey was handed to the host; the impression's time if the host
@@ -113,6 +128,7 @@ export class MicroSurveysClient {
   private readonly appVersion: string | undefined;
   private readonly subscribeForeground: (onForeground: () => void) => () => void;
   private readonly subscribeBackground: ((onBackground: () => void) => () => void) | undefined;
+  private readonly deviceLanguages: () => string[];
   private readonly eventCounter = new EventCounter();
   private eventCountsTimer: ReturnType<typeof setInterval> | null = null;
   /** Decisions collected while one event is processed, for the live debugger. */
@@ -127,6 +143,8 @@ export class MicroSurveysClient {
   private readonly configListeners = new Set<ConfigListener>();
   private active: Presentation | null = null;
   private started = false;
+  /** The app's own language choice (`setLocale`); null follows the device. */
+  private localeOverride: string | null = null;
   private unsubscribeForeground: (() => void) | null = null;
 
   constructor(opts: CreateClientOptions) {
@@ -142,6 +160,7 @@ export class MicroSurveysClient {
     this.appVersion = opts.appVersion;
     this.subscribeForeground = opts.subscribeForeground;
     this.subscribeBackground = opts.subscribeBackground;
+    this.deviceLanguages = opts.deviceLanguages ?? deviceLanguages;
     this.engine = new TriggerEngine({
       store: this.triggerStateStore,
       surveysProvider: () => this.configStore.surveys,
@@ -222,6 +241,22 @@ export class MicroSurveysClient {
 
   identify(userId: string | null | undefined, properties?: Record<string, unknown>): void {
     this.identityStore.setUser(userId, properties);
+  }
+
+  // ── Language ─────────────────────────────────────────────────────────────────
+
+  /** The language surveys are shown in when the app picks it itself (an in-app
+   *  language setting): a BCP 47 tag such as "pt-BR". null or blank goes back to
+   *  the device's language. Only surveys with translations change; the rest
+   *  show as written. See API-CONTRACT §Languages. */
+  setLocale(tag: string | null | undefined): void {
+    const trimmed = typeof tag === "string" ? tag.trim() : "";
+    this.localeOverride = trimmed || null;
+  }
+
+  /** The user's languages, most preferred first: the `setLocale` value, else the device's. */
+  preferredLanguages(): string[] {
+    return this.localeOverride ? [this.localeOverride] : this.deviceLanguages();
   }
 
   track(name: string, properties: Record<string, unknown> = {}): void {
@@ -407,14 +442,26 @@ export class MicroSurveysClient {
     this.presentListeners.forEach((l) => l(active));
   }
 
-  private newPresentation(survey: Survey, trigger: Trigger | null, identity: Identity): Presentation {
-    return { survey, trigger, identity, impressionId: uuid(), presentedAt: new Date(), impression: null, closed: false };
+  private newPresentation(survey: Survey, trigger: Trigger | null, identity: Identity, preferred?: readonly string[]): Presentation {
+    const languages = preferred ?? this.preferredLanguages();
+    return {
+      survey,
+      trigger,
+      identity,
+      preferred: languages,
+      language: localizeSurvey(survey, languages).language,
+      impressionId: uuid(),
+      presentedAt: new Date(),
+      impression: null,
+      closed: false,
+    };
   }
 
   private toActiveSurvey(p: Presentation): ActiveSurvey {
     return {
       survey: p.survey,
       trigger: p.trigger,
+      preferredLanguages: p.preferred,
       shown: () => this.markShown(p),
       close: (result?: SurveyResult | null) => {
         if (p.closed) return;
@@ -436,15 +483,16 @@ export class MicroSurveysClient {
       endUserId: endUserIdOf(p.identity),
       shownAt: new Date(),
       dismissed: false,
-      context: this.deviceContext(),
+      context: this.deviceContext(p),
     };
     this.api.recordImpression(p.impression);
   }
 
   /** An **inline** `<MicroSurvey>` (no trigger, no gate, not "the" active survey).
-   *  Call `shown` when it renders and `close` with its outcome. */
-  presentInline(survey: Survey): ActiveSurvey {
-    return this.toActiveSurvey(this.newPresentation(survey, null, this.identityStore.snapshot()));
+   *  Call `shown` when it renders and `close` with its outcome. `preferred`
+   *  defaults to `preferredLanguages()`. */
+  presentInline(survey: Survey, preferred?: readonly string[]): ActiveSurvey {
+    return this.toActiveSurvey(this.newPresentation(survey, null, this.identityStore.snapshot(), preferred));
   }
 
   /** Records the outcome of an inline survey in one go, at close. Prefer
@@ -467,7 +515,7 @@ export class MicroSurveysClient {
         endUserId: endUserIdOf(p.identity),
         shownAt: p.presentedAt,
         dismissed: result.dismissed,
-        context: this.deviceContext(),
+        context: this.deviceContext(p),
       };
       this.api.recordImpression(impression);
     } else if (result.dismissed) {
@@ -492,16 +540,17 @@ export class MicroSurveysClient {
     }
   }
 
-  /** Where this showing happened. The language is read at record time: the user
-   *  can change it while the app runs. */
-  private deviceContext(): DeviceContext {
-    let locale: string | undefined;
-    try {
-      locale = Intl.DateTimeFormat().resolvedOptions().locale || undefined;
-    } catch {
-      // Runtimes built without Intl: leave the language out.
-    }
-    return { platform: this.platform, appVersion: this.appVersion, osVersion: this.osVersion, locale };
+  /** Where this showing happened. Outside a showing the language is read at
+   *  record time: the user can change it while the app runs. A showing reports
+   *  the languages it was shown for, and the language it was shown in. */
+  private deviceContext(p?: Presentation): DeviceContext {
+    const preferred = p?.preferred ?? this.preferredLanguages();
+    const context: DeviceContext = { platform: this.platform, appVersion: this.appVersion, osVersion: this.osVersion, locale: preferred[0] };
+    // Only the app knows its own language on React Native: when it told us.
+    const appLanguage = this.localeOverride ? normalizeLanguage(this.localeOverride) : null;
+    if (appLanguage) context.appLanguage = appLanguage;
+    if (p?.language) context.surveyLanguage = p.language;
+    return context;
   }
 }
 

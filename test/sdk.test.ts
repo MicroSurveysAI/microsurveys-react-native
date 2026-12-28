@@ -1,11 +1,14 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { AsyncKeyValueStorage } from "../src/asyncStorage";
 
 // react-native and AsyncStorage can't load under Node; the runtime only needs
 // Platform.OS and AppState from them.
 const appStateListeners: ((state: string) => void)[] = [];
+// What iOS's Settings hold under AppleLanguages (the user's ordered list).
+const settings: { AppleLanguages?: unknown } = {};
 vi.mock("react-native", () => ({
   Platform: { OS: "ios", Version: "26.1" },
+  Settings: { get: (key: "AppleLanguages") => settings[key] },
   AppState: {
     addEventListener: (_: string, cb: (state: string) => void) => {
       appStateListeners.push(cb);
@@ -19,6 +22,7 @@ const { hydrateAsyncStorage } = await import("../src/asyncStorage");
 const { createAmplitudePlugin, identityOf } = await import("../src/amplitude");
 const { resolveTheme, color, withAlpha, clampRadius } = await import("../src/ui/theme");
 const { MicroSurveys } = await import("../src/MicroSurveys");
+const deviceLanguagesModule = await import("../src/deviceLanguages");
 
 function fakeAsyncStorage(initial: Record<string, string> = {}, opts: { v3?: boolean } = {}) {
   const map = new Map(Object.entries(initial));
@@ -255,5 +259,88 @@ describe("MicroSurveys", () => {
     expect(impression.triggerId).toBe("t");
     expect(response.context).toMatchObject({ platform: "ios", osVersion: "26.1", appVersion: "3.2.0" });
     expect(impression.context).toEqual(response.context);
+  });
+
+  it("applies setLocale called before storage has loaded, to what's shown and what's reported", async () => {
+    const sent: { path: string; body: Record<string, Record<string, unknown>[]> }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: { body: string }) => {
+        sent.push({ path: new URL(url).pathname, body: JSON.parse(init.body) });
+        return { ok: true, status: 200, headers: { get: () => null }, text: async () => "" };
+      }),
+    );
+    const config = {
+      projectId: "p",
+      surveys: [
+        {
+          id: "s1",
+          name: "Thumbs",
+          sourceLanguage: "en",
+          translations: { ar: { questions: { q: { prompt: "هل كان هذا مفيدًا؟" } } } },
+          questions: [{ id: "q", type: "THUMBS", prompt: "Was this helpful?", config: {} }],
+          triggers: [{ id: "t", type: "SINGLE", steps: [{ order: 0, event: "done", match: {} }] }],
+        },
+      ],
+    };
+    const asyncStorage = fakeAsyncStorage({
+      "com.microsurveys.config.cache": JSON.stringify({ rawConfig: JSON.stringify(config), etag: null, storedAt: Date.now() }),
+    });
+    const ms = new MicroSurveys({ apiKey: "ms_test_x", asyncStorage });
+    ms.setLocale("ar");
+    expect(ms.preferredLanguages()).toEqual(["ar"]);
+    const languages: (readonly string[])[] = [];
+    ms.onPresent((a) => {
+      languages.push(a.preferredLanguages);
+      a.close({ completed: true, dismissed: false, answers: [{ questionId: "q", value: { value: "up" } }] });
+    });
+    ms.track("done");
+    const client = await ms.ready;
+    await new Promise((r) => setTimeout(r, 5));
+    await (client as unknown as { api: { flush(): Promise<void> } }).api.flush();
+
+    expect(languages).toEqual([["ar"]]);
+    const response = sent.find((s) => s.path === "/api/sdk/responses")?.body.responses?.[0] ?? {};
+    expect(response.context).toMatchObject({ locale: "ar", appLanguage: "ar", surveyLanguage: "ar" });
+
+    vi.stubGlobal("Intl", { DateTimeFormat: () => ({ resolvedOptions: () => ({ locale: "de-DE" }) }) });
+    ms.setLocale(null);
+    expect(ms.preferredLanguages()).toEqual(["de-DE"]);
+    expect(client.preferredLanguages()).toEqual(["de-DE"]);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("device languages", () => {
+  const { nativeDeviceLanguages } = deviceLanguagesModule;
+
+  beforeEach(() => {
+    vi.stubGlobal("Intl", { DateTimeFormat: () => ({ resolvedOptions: () => ({ locale: "de-DE" }) }) });
+  });
+  afterEach(() => {
+    delete settings.AppleLanguages;
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the user's ordered list on iOS", () => {
+    settings.AppleLanguages = ["fr-CA", "pt-BR", "en"];
+    expect(nativeDeviceLanguages()).toEqual(["fr-CA", "pt-BR", "en"]);
+  });
+
+  it("falls back to Intl when the list is missing or malformed", () => {
+    expect(nativeDeviceLanguages()).toEqual(["de-DE"]);
+    settings.AppleLanguages = "fr";
+    expect(nativeDeviceLanguages()).toEqual(["de-DE"]);
+    settings.AppleLanguages = [42, ""];
+    expect(nativeDeviceLanguages()).toEqual(["de-DE"]);
+  });
+
+  it("feeds the list to the runtime, so a second language can be picked", async () => {
+    settings.AppleLanguages = ["ja", "pt-BR"];
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new Error("offline"))));
+    const ms = new MicroSurveys({ apiKey: "ms_test_x", asyncStorage: fakeAsyncStorage() });
+    expect(ms.preferredLanguages()).toEqual(["ja", "pt-BR"]);
+    const client = await ms.ready;
+    expect(client.preferredLanguages()).toEqual(["ja", "pt-BR"]);
   });
 });

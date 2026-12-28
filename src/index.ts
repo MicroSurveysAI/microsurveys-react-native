@@ -31,6 +31,9 @@ export type { AmplitudeEvent, MicroSurveysAmplitudePlugin } from "./amplitude";
 export { parseConfig } from "./core";
 export type {
   Survey,
+  SurveyTranslation,
+  SurveyTranslations,
+  QuestionTranslation,
   SuccessPace,
   Question,
   SurveyResult,

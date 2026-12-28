@@ -14,7 +14,7 @@ import type { ViewStyle } from "react-native";
 import { usesGlassChrome } from "./platform";
 import type { SurveyTheme } from "./theme";
 
-export function CloseButton({ theme, onPress, style }: { theme: SurveyTheme; onPress: () => void; style?: ViewStyle }) {
+export function CloseButton({ theme, label = "Close survey", onPress, style }: { theme: SurveyTheme; label?: string; onPress: () => void; style?: ViewStyle }) {
   let circle: ViewStyle;
   let cross: { color: string; length: number; thickness: number };
   if (usesGlassChrome) {
@@ -40,7 +40,7 @@ export function CloseButton({ theme, onPress, style }: { theme: SurveyTheme; onP
   }
 
   return (
-    <Pressable accessibilityRole="button" accessibilityLabel="Close survey" onPress={onPress} hitSlop={6} style={[styles.hit, style]}>
+    <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} hitSlop={6} style={[styles.hit, style]}>
       {({ pressed }) => (
         <View style={[circle, styles.center, pressed && { opacity: 0.7 }]}>
           {[45, -45].map((deg) => (

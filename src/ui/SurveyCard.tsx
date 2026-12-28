@@ -11,9 +11,9 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { AccessibilityInfo, Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import type { LayoutChangeEvent } from "react-native";
-import { thanksDurationMs, thanksMessage } from "../core";
-import type { AnswerValue, Survey, SurveyAnswer, SurveyResult } from "../core";
+import type { LayoutChangeEvent, ViewStyle } from "react-native";
+import { ENGLISH_LABELS, thanksDurationMs, thanksMessage } from "../core";
+import type { AnswerValue, Survey, SurveyAnswer, SurveyLabels, SurveyResult } from "../core";
 import { CloseButton } from "./CloseButton";
 import { QuestionInput, font, isAnswerValid } from "./questions";
 import type { SurveyTheme } from "./theme";
@@ -27,8 +27,12 @@ export interface SurveyCardHandle {
 }
 
 export interface SurveyCardProps {
+  /** The survey to show, already localized (`localizeSurvey`). */
   survey: Survey;
   theme: SurveyTheme;
+  /** The card's own words and direction for the language the survey is shown
+   *  in. Defaults to English with no direction set (the app's). */
+  labels?: SurveyLabels;
   /** "sheet" adds room for the drag grabber above the content. */
   variant: "sheet" | "dialog" | "inline";
   /** Space to keep below the primary button (e.g. the home-indicator inset). */
@@ -41,9 +45,16 @@ export interface SurveyCardProps {
 }
 
 export const SurveyCard = forwardRef<SurveyCardHandle, SurveyCardProps>(function SurveyCard(
-  { survey, theme, variant, bottomInset, onResult, onClose },
+  { survey, theme: baseTheme, labels = ENGLISH_LABELS, variant, bottomInset, onResult, onClose },
   ref,
 ) {
+  const theme = useMemo(() => ({ ...baseTheme, labels }), [baseTheme, labels]);
+  // Every view in the card inherits this. Forced either way when the survey's language is known,
+  // so an English survey on a device set to Arabic stays left to right (and the reverse). Text
+  // aligned "left"/"right" and rows follow it. Unknown (a survey with no languages set): nothing is
+  // forced, and the card follows the app's direction as it always has.
+  const forced = labels.dir !== null;
+  const direction = labels.dir ?? undefined;
   const questions = useMemo(() => [...survey.questions].sort((a, b) => a.order - b.order), [survey]);
   const dismissible = survey.dismissible !== false;
 
@@ -75,7 +86,7 @@ export const SurveyCard = forwardRef<SurveyCardHandle, SurveyCardProps>(function
 
   /** Start the "Thanks" timer: sized to the message, doubled for screen readers. */
   function startThanksTimer() {
-    const ms = thanksDurationMs(survey.successMessage, survey.successPace);
+    const ms = thanksDurationMs(survey.successMessage, survey.successPace, labels.text("thanks"));
     const schedule = (screenReader: boolean) => {
       if (closed.current || unmounted.current || closeTimer.current) return;
       closeTimer.current = setTimeout(closeThanks, screenReader ? ms * 2 : ms);
@@ -138,8 +149,8 @@ export const SurveyCard = forwardRef<SurveyCardHandle, SurveyCardProps>(function
       <Pressable
         onPress={closeThanks}
         accessibilityLiveRegion="polite"
-        accessibilityHint="Closes the survey"
-        style={[styles.thanks, { minHeight: height, padding: pad }]}
+        // Only in English: the hint has no translations.
+        style={[styles.thanks, { direction, minHeight: height, padding: pad }]}
       >
         <FadeIn>
           <View style={styles.thanksStack}>
@@ -148,7 +159,7 @@ export const SurveyCard = forwardRef<SurveyCardHandle, SurveyCardProps>(function
                 ✓
               </Text>
             </View>
-            <Text style={[promptStyle(theme), { color: theme.text, textAlign: "center", marginTop: theme.spacing }]}>{thanksMessage(survey.successMessage)}</Text>
+            <Text style={[promptStyle(theme), { color: theme.text, textAlign: "center", marginTop: theme.spacing }]}>{thanksMessage(survey.successMessage, labels.text("thanks"))}</Text>
           </View>
         </FadeIn>
       </Pressable>
@@ -156,10 +167,11 @@ export const SurveyCard = forwardRef<SurveyCardHandle, SurveyCardProps>(function
   }
 
   return (
-    <View onLayout={(e: LayoutChangeEvent) => setHeight(e.nativeEvent.layout.height)} style={styles.card}>
+    <View onLayout={(e: LayoutChangeEvent) => setHeight(e.nativeEvent.layout.height)} style={[styles.card, { direction }]}>
       {hasProgress && (
-        <Text style={[font(theme, 13), { color: theme.secondaryText, marginTop: topInset, marginHorizontal: pad }]}>
-          {index + 1} of {questions.length}
+        // An explicit "left" is the start of the card's direction; unaligned text could follow the app's.
+        <Text style={[font(theme, 13), { color: theme.secondaryText, marginTop: topInset, marginHorizontal: pad }, forced && { textAlign: "left" }]}>
+          {labels.text("progress", { current: index + 1, total: questions.length })}
         </Text>
       )}
 
@@ -175,7 +187,7 @@ export const SurveyCard = forwardRef<SurveyCardHandle, SurveyCardProps>(function
       >
         <FadeIn key={question.id}>
           <View style={{ gap: theme.spacing + 8 }}>
-            <Text accessibilityRole="header" style={[promptStyle(theme), { color: theme.text, paddingRight: dismissible ? 48 : 0 }]}>
+            <Text accessibilityRole="header" style={[promptStyle(theme), { color: theme.text }, forced ? { paddingEnd: dismissible ? 48 : 0 } : { paddingRight: dismissible ? 48 : 0 }]}>
               {question.prompt}
             </Text>
             <QuestionInput question={question} theme={theme} value={current} onChange={setCurrent} autoFocus={variant !== "inline"} />
@@ -202,16 +214,18 @@ export const SurveyCard = forwardRef<SurveyCardHandle, SurveyCardProps>(function
         ]}
       >
         <Text maxFontSizeMultiplier={1.6} style={[font(theme, 16, "600"), { color: theme.accentText }]}>
-          {isLast ? "Submit" : "Next"}
+          {labels.text(isLast ? "submit" : "next")}
         </Text>
       </Pressable>
 
       {dismissible && (
         <CloseButton
           theme={theme}
+          label={labels.text("close")}
           onPress={dismiss}
-          // iOS pins the 44pt button `pad` from the card's top-right corner.
-          style={Platform.OS === "ios" ? { top: pad, right: pad } : { top: variant === "sheet" ? pad + 4 : pad - 6, right: pad - 6 }}
+          // iOS pins the 44pt button `pad` from the card's top-end corner (top-left right to left).
+          // `end` follows the card's direction; with none set, `right` as always.
+          style={closeButtonPosition(Platform.OS === "ios" ? pad : pad - 6, Platform.OS === "ios" ? pad : variant === "sheet" ? pad + 4 : pad - 6, forced)}
         />
       )}
     </View>
@@ -251,3 +265,7 @@ const styles = StyleSheet.create({
   check: { width: 48, height: 48, borderRadius: 24, alignItems: "center", justifyContent: "center" },
   checkGlyph: { fontSize: 26, fontWeight: "700", lineHeight: 30 },
 });
+
+function closeButtonPosition(side: number, top: number, forced: boolean): ViewStyle {
+  return forced ? { top, end: side } : { top, right: side };
+}

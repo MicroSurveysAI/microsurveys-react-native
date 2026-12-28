@@ -22,6 +22,10 @@ export { memoryStorage, STORAGE_KEY_PREFIX } from "./storage";
 export type { KeyValueStorage } from "./storage";
 export { parseConfig, endUserIdOf } from "./types";
 export { thanksDurationMs, thanksMessage, DEFAULT_SUCCESS_MESSAGE } from "./thanks";
+export { localizeSurvey, surveyLabels, deviceLanguages, availableLanguages, ENGLISH_LABELS } from "./localize";
+export type { LocalizedSurvey, SurveyLabels, ShippedLanguage } from "./localize";
+export { normalizeLanguage, matchLanguage } from "./locale";
+export { SHIPPED_LANGUAGES, RTL_LANGUAGES } from "./strings";
 export type {
   Json,
   JsonObject,
@@ -32,6 +36,9 @@ export type {
   Question,
   Trigger,
   Survey,
+  SurveyTranslation,
+  SurveyTranslations,
+  QuestionTranslation,
   SuccessPace,
   SDKConfig,
   ProjectTheme,

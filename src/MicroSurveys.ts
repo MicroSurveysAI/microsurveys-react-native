@@ -18,6 +18,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { AppState, Platform } from "react-native";
 import { createClient } from "./core";
+import { nativeDeviceLanguages } from "./deviceLanguages";
 import type {
   ActiveSurvey,
   AnalyticsIdentity,
@@ -78,6 +79,8 @@ export class MicroSurveys {
 
   private client: MicroSurveysClient | null = null;
   private pending: ((client: MicroSurveysClient) => void)[] = [];
+  /** `setLocale`'s value, kept here too so it applies before storage has loaded. */
+  private localeOverride: string | null = null;
 
   constructor(opts: MicroSurveysOptions) {
     this.apiKey = opts.apiKey;
@@ -98,6 +101,7 @@ export class MicroSurveys {
         storage: kv,
         subscribeForeground: appStateForeground,
         subscribeBackground: appStateBackground,
+        deviceLanguages: nativeDeviceLanguages,
       });
       this.client = client;
       const queued = this.pending;
@@ -145,6 +149,24 @@ export class MicroSurveys {
    *  delay. Not needed for events that already flow through Amplitude. */
   track(name: string, properties?: Record<string, unknown>): void {
     this.withClient((c) => c.track(name, properties));
+  }
+
+  // ── Language ─────────────────────────────────────────────────────────────────
+
+  /** Shows surveys in this language when your app has its own language setting:
+   *  a BCP 47 tag such as "pt-BR". Pass null to follow the device's language
+   *  again. Only surveys you added that language to change; the rest show as
+   *  written. The buttons and screen-reader labels follow the language a survey
+   *  is shown in, and Arabic and Hebrew lay out right to left. */
+  setLocale(tag: string | null | undefined): void {
+    const trimmed = typeof tag === "string" ? tag.trim() : "";
+    this.localeOverride = trimmed || null;
+    this.withClient((c) => c.setLocale(tag));
+  }
+
+  /** The user's languages, most preferred first: the `setLocale` value, else the device's. */
+  preferredLanguages(): string[] {
+    return this.localeOverride ? [this.localeOverride] : nativeDeviceLanguages();
   }
 
   /** Identity forwarded by an analytics SDK. Used by the Amplitude plugin. */
@@ -201,15 +223,18 @@ export class MicroSurveys {
   /** Starts one showing of an inline `<MicroSurvey>`: call `shown` once it
    *  renders (sends the impression) and `close` with its outcome. */
   presentInline(survey: Survey): ActiveSurvey {
+    // Read once: the text shown and the language reported come from the same list.
+    const preferred = this.preferredLanguages();
     let inner: ActiveSurvey | null = null;
     const withShowing = (fn: (s: ActiveSurvey) => void) =>
       this.withClient((c) => {
-        inner ??= c.presentInline(survey);
+        inner ??= c.presentInline(survey, preferred);
         fn(inner);
       });
     return {
       survey,
       trigger: null,
+      preferredLanguages: preferred,
       shown: () => withShowing((s) => s.shown()),
       close: (result) => withShowing((s) => s.close(result)),
     };

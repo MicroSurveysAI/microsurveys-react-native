@@ -10,7 +10,8 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import type { LayoutChangeEvent, TextStyle } from "react-native";
-import type { AnswerValue, ChoiceOption, EmojiOption, Question } from "../core";
+import { ENGLISH_LABELS } from "../core";
+import type { AnswerValue, ChoiceOption, EmojiOption, Question, SurveyLabels } from "../core";
 import { clampRadius } from "./theme";
 import type { FontWeight, SurveyTheme } from "./theme";
 
@@ -67,6 +68,16 @@ function strValue(v: AnswerValue | undefined): string | undefined {
 /** A text style at `size` (scaled by the theme's text scale) in the theme font. */
 export function font(theme: SurveyTheme, size: number, weight: FontWeight = "400"): TextStyle {
   return { fontSize: size * theme.textScale, fontWeight: weight, fontFamily: theme.fontFamily };
+}
+
+function labelsOf(theme: SurveyTheme): SurveyLabels {
+  return theme.labels ?? ENGLISH_LABELS;
+}
+
+/** Text pinned to the start of the card when its direction is set; otherwise
+ *  none, so it lines up as it always has. */
+function startAlign(theme: SurveyTheme): TextStyle | null {
+  return labelsOf(theme).dir !== null ? { textAlign: "left" } : null;
 }
 
 /** Large controls shouldn't grow without bound under accessibility text sizes. */
@@ -129,9 +140,10 @@ function ScaleInput({ min, max, minLabel, maxLabel, theme, value, onPick }: { mi
       </View>
       {hasLabels && (
         <View style={styles.endLabels}>
-          <Text style={[font(theme, 13), styles.endLabel, { color: theme.secondaryText }]} numberOfLines={2}>
+          <Text style={[font(theme, 13), styles.endLabel, { color: theme.secondaryText }, startAlign(theme)]} numberOfLines={2}>
             {minLabel}
           </Text>
+          {/* "right" is the end of the row: React Native flips it with the card's direction. */}
           <Text style={[font(theme, 13), styles.endLabel, { color: theme.secondaryText, textAlign: "right" }]} numberOfLines={2}>
             {maxLabel}
           </Text>
@@ -144,6 +156,7 @@ function ScaleInput({ min, max, minLabel, maxLabel, theme, value, onPick }: { mi
 // ── Stars (CSAT_STAR) ─────────────────────────────────────────────────────────
 
 function StarsInput({ count, theme, value, onPick }: { count: number; theme: SurveyTheme; value: number | undefined; onPick: (n: number) => void }) {
+  const labels = labelsOf(theme);
   const stars: number[] = [];
   for (let i = 1; i <= Math.max(1, count); i++) stars.push(i);
   return (
@@ -154,7 +167,7 @@ function StarsInput({ count, theme, value, onPick }: { count: number; theme: Sur
           <Pressable
             key={n}
             accessibilityRole="button"
-            accessibilityLabel={`${n} star${n === 1 ? "" : "s"}`}
+            accessibilityLabel={labels.text("rating", { n, max: stars.length })}
             accessibilityState={{ selected: value === n }}
             onPress={() => onPick(n)}
             hitSlop={4}
@@ -212,9 +225,10 @@ function EmojiInput({ options, theme, value, onPick }: { options: EmojiOption[];
 // ── Thumbs ────────────────────────────────────────────────────────────────────
 
 function ThumbsInput({ theme, value, onPick }: { theme: SurveyTheme; value: string | undefined; onPick: (v: "up" | "down") => void }) {
+  const labels = labelsOf(theme);
   const sides = [
-    { value: "up" as const, emoji: "👍", label: "Thumbs up" },
-    { value: "down" as const, emoji: "👎", label: "Thumbs down" },
+    { value: "up" as const, emoji: "👍", label: labels.text("thumbsUp") },
+    { value: "down" as const, emoji: "👎", label: labels.text("thumbsDown") },
   ];
   return (
     <View style={styles.thumbsRow}>
@@ -273,7 +287,7 @@ function ChoiceInput({ options, theme, value, onPick }: { options: ChoiceOption[
               },
             ]}
           >
-            <Text style={[font(theme, 16), styles.choiceLabel, { color: theme.text }]}>{o.label}</Text>
+            <Text style={[font(theme, 16), styles.choiceLabel, { color: theme.text }, startAlign(theme)]}>{o.label}</Text>
             <View
               style={[
                 styles.radio,
@@ -325,6 +339,7 @@ function OpenTextInput({ placeholder, maxLength, theme, autoFocus, onText }: { p
             backgroundColor: theme.surface,
             color: theme.text,
           },
+          startAlign(theme),
         ]}
       />
       {maxLength !== undefined && (

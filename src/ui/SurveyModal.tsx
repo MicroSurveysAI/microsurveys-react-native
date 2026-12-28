@@ -29,7 +29,9 @@ import {
 } from "react-native";
 import type { LayoutChangeEvent, PanResponderGestureState } from "react-native";
 import { SafeAreaProvider, initialWindowMetrics, useSafeAreaInsets } from "react-native-safe-area-context";
-import type { ProjectTheme, Survey, SurveyResult } from "../core";
+import { localizeSurvey } from "../core";
+import { nativeDeviceLanguages } from "../deviceLanguages";
+import type { LocalizedSurvey, ProjectTheme, Survey, SurveyResult } from "../core";
 import { SurveyCard } from "./SurveyCard";
 import type { SurveyCardHandle } from "./SurveyCard";
 import { FLOATING_SHEET_INSET, FLOATING_SHEET_RADIUS, usesGlassChrome } from "./platform";
@@ -43,13 +45,24 @@ export interface SurveyModalProps {
   theme?: ProjectTheme | null;
   /** A font family your app registered (e.g. with expo-font). Defaults to the system font. */
   fontFamily?: string;
+  /** The user's languages, most preferred first (default: the device's). A
+   *  survey with translations shows the best match, and the card's words follow
+   *  the language it's shown in. */
+  preferredLanguages?: readonly string[];
   /** Called once with the outcome, as soon as it is known. */
   onResult?: (result: SurveyResult) => void;
   /** Called after the survey has animated away. Clear `survey` here. */
   onClose?: () => void;
 }
 
-export function SurveyModal({ survey, theme: projectTheme, fontFamily, onResult, onClose }: SurveyModalProps) {
+export function SurveyModal({ survey: source, theme: projectTheme, fontFamily, preferredLanguages, onResult, onClose }: SurveyModalProps) {
+  // Once per presentation: the text, the card's words and its direction all come from this.
+  const localized = useMemo(
+    () => (source ? localizeSurvey(source, preferredLanguages ?? nativeDeviceLanguages()) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [source, preferredLanguages?.join(",")],
+  );
+  const survey = localized?.survey ?? null;
   const scheme = useColorScheme() === "dark" ? "dark" : "light";
   const theme = useMemo(
     () => resolveTheme(projectTheme, { scheme, presentation: survey?.presentation, fontFamily }),
@@ -58,7 +71,7 @@ export function SurveyModal({ survey, theme: projectTheme, fontFamily, onResult,
 
   const card = useRef<SurveyCardHandle>(null);
 
-  if (!survey) return null;
+  if (!survey || !localized) return null;
   return (
     <Modal
       visible
@@ -73,7 +86,7 @@ export function SurveyModal({ survey, theme: projectTheme, fontFamily, onResult,
     >
       {/* The modal is its own native window; give it its own safe-area context. */}
       <SafeAreaProvider initialMetrics={initialWindowMetrics}>
-        <Presentation key={survey.id} card={card} survey={survey} theme={theme} onResult={onResult} onClose={onClose} />
+        <Presentation key={survey.id} card={card} localized={localized} theme={theme} onResult={onResult} onClose={onClose} />
       </SafeAreaProvider>
     </Modal>
   );
@@ -81,13 +94,14 @@ export function SurveyModal({ survey, theme: projectTheme, fontFamily, onResult,
 
 interface PresentationProps {
   card: RefObject<SurveyCardHandle | null>;
-  survey: Survey;
+  localized: LocalizedSurvey;
   theme: SurveyTheme;
   onResult?: (result: SurveyResult) => void;
   onClose?: () => void;
 }
 
-function Presentation({ card, survey, theme, onResult, onClose }: PresentationProps) {
+function Presentation({ card, localized, theme, onResult, onClose }: PresentationProps) {
+  const survey = localized.survey;
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const isSheet = theme.position === "bottom";
@@ -248,6 +262,7 @@ function Presentation({ card, survey, theme, onResult, onClose }: PresentationPr
       ref={card}
       survey={survey}
       theme={theme}
+      labels={localized.labels}
       variant={isSheet ? "sheet" : "dialog"}
       // The sheet runs under the home indicator; keep the button above it
       // (unless the keyboard is up, which already lifts the sheet).

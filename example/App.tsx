@@ -6,8 +6,10 @@
 // Amplitude. The React Native counterpart of the iOS SDK's DemoApp.
 //
 // Scripting hooks for screenshots (simctl can't tap): open the app with a URL
-// carrying `present=<row>` (and optionally `position=center`, `style=default`),
+// carrying `present=<row>` (and optionally `position=center`, `style=default`,
+// `locale=<tag>` to stand in for the user's language, as `setLocale` does),
 // e.g. in Expo Go: xcrun simctl openurl booted "exp://127.0.0.1:8081/--/?present=1"
+// or, for the Languages survey in Arabic: "exp://127.0.0.1:8081/--/?present=8&locale=ar"
 //
 
 import { useEffect, useMemo, useState } from "react";
@@ -19,7 +21,7 @@ import type { KeyValueStorage, ProjectTheme, Survey, SurveyResult } from "@micro
 
 // ── Sample surveys (same as the iOS DemoApp) ────────────────────────────────────
 
-const DEMOS: { title: string; subtitle?: string; questions: unknown[] }[] = [
+const DEMOS: { title: string; subtitle?: string; questions: unknown[]; extra?: Record<string, unknown> }[] = [
   {
     title: "CSAT – Emoji",
     questions: [
@@ -72,11 +74,39 @@ const DEMOS: { title: string; subtitle?: string; questions: unknown[] }[] = [
       { id: "q4", order: 3, type: "OPEN_TEXT", prompt: "Anything else?", required: false, config: {} },
     ],
   },
+  // Written in English with Brazilian Portuguese and Arabic added. Open with `locale=pt-BR` or
+  // `locale=ar` (or set the phone's language) to see it translated; Arabic is right to left.
+  {
+    title: "Languages",
+    subtitle: "English + Portuguese + Arabic",
+    questions: [
+      { id: "q1", order: 0, type: "CES", prompt: "How easy was it to check out today?", required: true,
+        config: { min: 1, max: 7, minLabel: "Very difficult", maxLabel: "Very easy" } },
+      { id: "q2", order: 1, type: "SINGLE_CHOICE", prompt: "Who are the plants for?", required: true, config: { options: [
+        { value: "me", label: "Me" },
+        { value: "gift", label: "A gift" },
+        { value: "office", label: "My office" },
+      ] } },
+    ],
+    extra: {
+      sourceLanguage: "en",
+      translations: {
+        "pt-BR": { successMessage: "Obrigado por ajudar a Juniper a crescer!", questions: {
+          q1: { prompt: "Quão fácil foi finalizar a compra hoje?", minLabel: "Muito difícil", maxLabel: "Muito fácil" },
+          q2: { prompt: "Para quem são as plantas?", options: { me: "Para mim", gift: "Um presente", office: "Meu escritório" } },
+        } },
+        ar: { successMessage: "شكرًا لمساعدتك جونيبر على النمو!", questions: {
+          q1: { prompt: "ما مدى سهولة إتمام الشراء اليوم؟", minLabel: "صعب جدًا", maxLabel: "سهل جدًا" },
+          q2: { prompt: "لمن هذه النباتات؟", options: { me: "لي", gift: "هدية", office: "لمكتبي" } },
+        } },
+      },
+    },
+  },
 ];
 
 function surveyFor(index: number, presentation: string): Survey {
   const demo = DEMOS[index]!;
-  const config = parseConfig(JSON.stringify({ projectId: "demo", surveys: [{ id: `demo-${index}`, name: demo.title, presentation, questions: demo.questions }] }));
+  const config = parseConfig(JSON.stringify({ projectId: "demo", surveys: [{ id: `demo-${index}`, name: demo.title, presentation, questions: demo.questions, ...demo.extra }] }));
   return config!.surveys[0]!;
 }
 
@@ -137,17 +167,24 @@ function DemoList({ sdk }: { sdk: MicroSurveys }) {
   const [center, setCenter] = useState(false);
   const [presented, setPresented] = useState<Survey | null>(null);
   const [lastResult, setLastResult] = useState("—");
+  // `locale=<tag>` stands in for the user's languages; unset follows the device.
+  const [locale, setLocale] = useState<string | null>(null);
+  const preferredLanguages = useMemo(() => (locale ? [locale] : undefined), [locale]);
 
   const theme = coral ? CORAL : null;
   const present = (row: number, centered = center) => setPresented(surveyFor(row, centered ? "dialog" : "sheet"));
 
-  // Scripting: `?present=<row>&position=center&style=default`.
+  // Scripting: `?present=<row>&position=center&style=default&locale=<tag>`.
   useEffect(() => {
     const handle = (url: string | null | undefined) => {
       const q = (key: string) => url?.match(new RegExp(`[?&]${key}=([^&]+)`))?.[1];
       setCoral(q("style") !== "default");
       const centered = q("position") === "center";
       setCenter(centered);
+      const tag = q("locale");
+      const lang = tag ? decodeURIComponent(tag) : null;
+      setLocale(lang);
+      sdk.setLocale(lang);
       const row = q("present");
       if (row !== undefined && DEMOS[Number(row)]) setTimeout(() => present(Number(row), centered), 600);
       if (q("sdk") !== undefined) setTimeout(() => sdk.track(SDK_EVENT), 600);
@@ -187,7 +224,7 @@ function DemoList({ sdk }: { sdk: MicroSurveys }) {
         </View>
       </ScrollView>
 
-      <SurveyModal survey={presented} theme={theme} onResult={showResult} onClose={() => setPresented(null)} />
+      <SurveyModal survey={presented} theme={theme} preferredLanguages={preferredLanguages} onResult={showResult} onClose={() => setPresented(null)} />
     </SafeAreaView>
   );
 }

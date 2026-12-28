@@ -16,4 +16,6 @@ xcrun simctl openurl booted "exp://127.0.0.1:8081/--/?present=1&position=center"
 ```
 
 `present=<row>` opens that survey, `position=center` uses the dialog, `style=default` the default
-theme, and `sdk=1` fires the SDK's demo event.
+theme, and `sdk=1` fires the SDK's demo event. `locale=<tag>` shows surveys as if the user's
+language were `<tag>` (as `setLocale` does), e.g. `?present=8&locale=ar` opens the "Languages"
+survey in Arabic, right to left; `locale=pt-BR` in Brazilian Portuguese.

@@ -99,7 +99,35 @@ export interface Survey {
    *  The engine skips a survey whose list is non-empty and excludes the client's
    *  platform. Explicit inline `<MicroSurvey>` embeds ignore this. */
   platforms?: string[] | null;
+  /** The language the survey is written in (BCP 47), when known. Sets the
+   *  card's own words when no translation is shown (API-CONTRACT §Languages). */
+  sourceLanguage?: string | null;
+  /** The survey's text in extra languages, keyed by language tag. Absent when
+   *  there are none. */
+  translations?: SurveyTranslations | null;
 }
+
+// ── Translations (API-CONTRACT §Languages) ──────────────────────────────────
+
+/** One question's translated text. A missing field shows as written. */
+export interface QuestionTranslation {
+  prompt?: string;
+  minLabel?: string;
+  maxLabel?: string;
+  placeholder?: string;
+  /** Option `value` → translated label. Values themselves never change. */
+  options?: Record<string, string>;
+}
+
+/** A survey's text in one extra language. */
+export interface SurveyTranslation {
+  successMessage?: string;
+  /** Keyed by question `id`. */
+  questions?: Record<string, QuestionTranslation>;
+}
+
+/** `translations`, keyed by language tag. */
+export type SurveyTranslations = Record<string, SurveyTranslation>;
 
 export interface SDKConfig {
   projectId: string;
@@ -154,6 +182,12 @@ export interface DeviceContext {
   appVersion?: string;
   osVersion?: string;
   locale?: string;
+  /** The language the app itself runs in. React Native only knows it when the
+   *  app called `setLocale`; omitted otherwise. */
+  appLanguage?: string;
+  /** Impressions and responses: the language the survey was shown in. Omitted
+   *  when unknown. */
+  surveyLanguage?: string;
 }
 
 // ── Identity ─────────────────────────────────────────────────────────────────
@@ -243,6 +277,51 @@ function numOr(v: unknown, fallback: number): number {
 
 function strOrUndef(v: unknown): string | undefined {
   return typeof v === "string" ? v : undefined;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+
+/** A string→string map, keeping only the entries whose value is a string. */
+function stringMap(v: unknown): Record<string, string> | undefined {
+  if (!isPlainObject(v)) return undefined;
+  const out: Record<string, string> = {};
+  for (const [k, val] of Object.entries(v)) if (typeof val === "string") out[k] = val;
+  return out;
+}
+
+function normalizeQuestionTranslation(raw: Record<string, unknown>): QuestionTranslation {
+  const t: QuestionTranslation = {};
+  for (const key of ["prompt", "minLabel", "maxLabel", "placeholder"] as const) {
+    const v = strOrUndef(raw[key]);
+    if (v !== undefined) t[key] = v;
+  }
+  const options = stringMap(raw.options);
+  if (options) t.options = options;
+  return t;
+}
+
+/** `translations`, parsed leniently: a malformed language entry or field is
+ *  dropped rather than failing the survey (which would stop it showing). */
+function normalizeTranslations(raw: unknown): SurveyTranslations | null {
+  if (!isPlainObject(raw)) return null;
+  const out: SurveyTranslations = {};
+  for (const [lang, entry] of Object.entries(raw)) {
+    if (!isPlainObject(entry)) continue;
+    const t: SurveyTranslation = {};
+    const successMessage = strOrUndef(entry.successMessage);
+    if (successMessage !== undefined) t.successMessage = successMessage;
+    if (isPlainObject(entry.questions)) {
+      const questions: Record<string, QuestionTranslation> = {};
+      for (const [id, q] of Object.entries(entry.questions)) {
+        if (isPlainObject(q)) questions[id] = normalizeQuestionTranslation(q);
+      }
+      t.questions = questions;
+    }
+    out[lang] = t;
+  }
+  return out;
 }
 
 // Upper bounds on what a config can make the SDK draw. A scale, star row or option list is drawn
@@ -369,6 +448,8 @@ function normalizeSurvey(raw: Record<string, unknown>): Survey | null {
     successMessage: strOrUndef(raw.successMessage) ?? null,
     successPace: raw.successPace === "slow" || raw.successPace === "fast" ? raw.successPace : null,
     platforms: Array.isArray(raw.platforms) ? raw.platforms.filter((p): p is string => typeof p === "string") : null,
+    sourceLanguage: strOrUndef(raw.sourceLanguage) ?? null,
+    translations: normalizeTranslations(raw.translations),
   };
 }
 

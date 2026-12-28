@@ -11,6 +11,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { View, useColorScheme } from "react-native";
 import type { StyleProp, ViewStyle } from "react-native";
+import { localizeSurvey } from "./core";
 import type { ActiveSurvey, Survey, SurveyResult } from "./core";
 import { MicroSurveysContext } from "./provider";
 import { SurveyCard } from "./ui/SurveyCard";
@@ -51,7 +52,11 @@ export function MicroSurvey({ surveyId, onComplete, style }: MicroSurveyProps) {
     if (visible) showing.current?.shown();
   }, [visible, survey]);
 
-  if (!instance || !survey || closed) return null;
+  // Shown in the languages this showing reports (read once, when it started).
+  const preferred = visible ? showing.current?.preferredLanguages : undefined;
+  const localized = useMemo(() => (survey && preferred ? localizeSurvey(survey, preferred) : null), [survey, preferred]);
+
+  if (!instance || !survey || closed || !localized) return null;
 
   return (
     <View
@@ -61,7 +66,8 @@ export function MicroSurvey({ surveyId, onComplete, style }: MicroSurveyProps) {
       ]}
     >
       <SurveyCard
-        survey={survey}
+        survey={localized.survey}
+        labels={localized.labels}
         theme={theme}
         variant="inline"
         onResult={(r) => {
